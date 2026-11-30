@@ -1,16 +1,20 @@
 """DynamoDB のデータを Markdown 形式で S3 に出力するハンドラモジュール。"""
 
+import json
 import logging
 import os
+import time
 from typing import Any
 
 import boto3
+from boto3.dynamodb.types import TypeDeserializer
 
 logger = logging.getLogger(__name__)
 
 s3_client = boto3.client("s3")
 sns_client = boto3.client("sns")
 dynamodb = boto3.resource("dynamodb")
+_deserializer = TypeDeserializer()
 
 COLUMN_DESCRIPTIONS: dict[str, str] = {
     "filename": "ファイル名",
@@ -126,6 +130,39 @@ def _put_markdown(bucket: str, prefix: str, item: dict[str, Any]) -> None:
     )
 
 
+def _deserialize_stream_item(dynamo_item: dict[str, Any]) -> dict[str, Any]:
+    """DynamoDB Stream の型付き属性を通常の Python 辞書に変換する。
+
+    Args:
+        dynamo_item: DynamoDB Stream の NewImage（型付き属性形式）。
+
+    Returns:
+        通常の Python 辞書。
+    """
+    return {k: _deserializer.deserialize(v) for k, v in dynamo_item.items()}
+
+
+def _save_failed_record(bucket: str, prefix: str, filename: str, reason: str, record: dict[str, Any]) -> None:
+    """失敗レコードをイベント情報ごと S3 に JSON 形式で保存する。
+
+    Args:
+        bucket: S3バケット名。
+        prefix: 保存先プレフィックス。
+        filename: 対象ファイル名。
+        reason: 失敗理由。
+        record: DynamoDB Stream のイベントレコード。
+    """
+    body = json.dumps({"reason": reason, "record": record}, ensure_ascii=False, default=str)
+    prefix_with_slash = prefix.rstrip("/") + "/" if prefix else ""
+    key = f"{prefix_with_slash}{int(time.time() * 1000)}_{filename}.json"
+    s3_client.put_object(
+        Bucket=bucket,
+        Key=key,
+        Body=body.encode("utf-8"),
+        ContentType="application/json",
+    )
+
+
 def full_sync_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     """DynamoDB を全件スキャンして Markdown を S3 に全量出力する Lambda ハンドラ。
 
@@ -175,3 +212,48 @@ def full_sync_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
     logger.info("Full sync completed: %d files written", len(items))
     return {"status": "success", "count": len(items)}
+
+
+def incremental_handler(event: dict[str, Any], context: Any) -> None:
+    """DynamoDB Stream の MODIFY イベントをトリガに差分 Markdown を S3 に出力する Lambda ハンドラ。
+
+    Args:
+        event: DynamoDB Stream イベント。
+        context: Lambda コンテキスト。boto3 に標準型定義がなく本関数内では使用しないため Any。
+
+    Raises:
+        RuntimeError: 1件以上のレコード処理が失敗した場合。
+    """
+    markdown_s3_path = os.environ["MARKDOWN_OUTPUT_PATH"]
+    failed_store_path = os.environ["MARKDOWN_FAILED_STORE_PATH"]
+
+    markdown_bucket, markdown_prefix = _parse_s3_path(markdown_s3_path)
+    failed_bucket, failed_prefix = _parse_s3_path(failed_store_path)
+
+    errors: list[str] = []
+    for record in event.get("Records", []):
+        if record.get("eventName") != "MODIFY":
+            continue
+
+        new_image = record.get("dynamodb", {}).get("NewImage")
+        if not new_image:
+            logger.warning("Skipping MODIFY record without NewImage")
+            continue
+
+        item = _deserialize_stream_item(new_image)
+        filename = str(item.get(PRIMARY_KEY, ""))
+
+        try:
+            _put_markdown(markdown_bucket, markdown_prefix, item)
+            logger.info("Successfully wrote markdown for %s", filename)
+        except Exception as e:
+            reason = str(e)
+            logger.error("Failed to write markdown for %s: %s", filename, reason)
+            try:
+                _save_failed_record(failed_bucket, failed_prefix, filename, reason, record)
+            except Exception as s3_err:
+                logger.error("Failed to save error record to S3: %s", s3_err)
+            errors.append(reason)
+
+    if errors:
+        raise RuntimeError(f"{len(errors)} record(s) failed processing")
