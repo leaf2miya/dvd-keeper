@@ -76,6 +76,7 @@ EventBridge Scheduler(毎週日曜AM3:00 JST) → Lambda(全量Markdown出力) �
 | `/dvd-keeper/s3/event-failed-store` | DynamoDB更新失敗レコード保存先パス(s3://...) |
 | `/dvd-keeper/dynamo/stream-arn` | DynamoDB Stream ARN |
 | `/dvd-keeper/s3/markdown-output-path` | Markdown出力先パス(s3://...) |
+| `/dvd-keeper/s3/markdown-failed-store` | Markdown差分更新失敗レコード保存先パス(s3://...) |
 
 ### SAM デプロイ設定
 
@@ -186,12 +187,15 @@ DynamoDB のデータを Markdown 形式で S3 に出力する。AI RAG 検索�
 |---|---|---|
 | `DYNAMODB_TABLE_NAME` | DynamoDB テーブル名 | `/dvd-keeper/dynamo/dbname` |
 | `MARKDOWN_OUTPUT_PATH` | Markdown出力先パス(s3://...) | `/dvd-keeper/s3/markdown-output-path` |
+| `SNS_TOPIC_ARN` | 通知用SNSトピックARN | `/dvd-keeper/sns/failure-topic` |
+| `MARKDOWN_FAILED_STORE_PATH` | 差分更新失敗レコード保存先パス(s3://...) | `/dvd-keeper/s3/markdown-failed-store` |
 
 ### ハンドラ
 
 | ハンドラ名 | トリガ | 動作 |
 |---|---|---|
-| `full_sync_handler` | EventBridge（週次スケジュール / 手動） | 出力先S3を全削除後、DynamoDBを全件スキャンしてMarkdownを出力 |
+| `full_sync_handler` | EventBridge（週次スケジュール / 手動） | 出力先S3を全削除後、DynamoDBを全件スキャンしてMarkdownを出力。起動時にSNS通知 |
+| `incremental_handler` | DynamoDB Stream（MODIFYイベント） | 更新されたレコードのMarkdownのみS3に上書き出力。失敗時はS3に失敗レコードを保存 |
 
 ### Markdownフォーマット
 

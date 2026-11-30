@@ -26,6 +26,9 @@ Parameters:
   MarkdownOutputPath:
     Type: AWS::SSM::Parameter::Value<String>
     Default: /dvd-keeper/s3/markdown-output-path
+  MarkdownFailedStorePath:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /dvd-keeper/s3/markdown-failed-store
 
 Resources:
   S3ToDynamoFunction:
@@ -155,6 +158,34 @@ Resources:
         OnFailure:
           Destination: !Ref SnsFailureTopicArn
 
+  DynamoToMarkdownIncrementalFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: dvdKeeperDynamoToMarkdownIncremental
+      Handler: dynamo_to_markdown.incremental_handler
+      CodeUri: src/handlers/
+      Architectures:
+        - arm64
+      MemorySize: 256
+      Timeout: 300
+      Environment:
+        Variables:
+          MARKDOWN_OUTPUT_PATH: !Ref MarkdownOutputPath
+          MARKDOWN_FAILED_STORE_PATH: !Ref MarkdownFailedStorePath
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub
+                - "arn:aws:s3:::${Bucket}/*"
+                - Bucket: !Select [2, !Split ["/", !Ref MarkdownOutputPath]]
+        - Statement:
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub
+                - "arn:aws:s3:::${Bucket}/*"
+                - Bucket: !Select [2, !Split ["/", !Ref MarkdownFailedStorePath]]
+
   EventBridgeSchedulerRole:
     Type: AWS::IAM::Role
     Properties:
@@ -233,3 +264,9 @@ Outputs:
   DynamoToMarkdownFullSyncFunctionName:
     Description: DynamoDB to Markdown Full Sync Lambda Function Name
     Value: !Ref DynamoToMarkdownFullSyncFunction
+  DynamoToMarkdownIncrementalFunctionArn:
+    Description: DynamoDB to Markdown Incremental Lambda Function ARN
+    Value: !GetAtt DynamoToMarkdownIncrementalFunction.Arn
+  DynamoToMarkdownIncrementalFunctionName:
+    Description: DynamoDB to Markdown Incremental Lambda Function Name
+    Value: !Ref DynamoToMarkdownIncrementalFunction

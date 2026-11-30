@@ -15,6 +15,7 @@ def aws_env(monkeypatch):
     monkeypatch.setenv("DYNAMODB_TABLE_NAME", "dvd-keeper-test")
     monkeypatch.setenv("MARKDOWN_OUTPUT_PATH", "s3://test-bucket/markdown")
     monkeypatch.setenv("SNS_TOPIC_ARN", "arn:aws:sns:ap-northeast-1:123456789012:test-topic")
+    monkeypatch.setenv("MARKDOWN_FAILED_STORE_PATH", "s3://test-bucket/failed")
 
 
 @pytest.fixture
@@ -44,12 +45,14 @@ def setup_aws(aws_env):
             _generate_markdown,
             _parse_s3_path,
             full_sync_handler,
+            incremental_handler,
         )
 
         yield {
             "s3": s3,
             "dynamodb": dynamodb,
             "full_sync_handler": full_sync_handler,
+            "incremental_handler": incremental_handler,
             "generate_markdown": _generate_markdown,
             "parse_s3_path": _parse_s3_path,
         }
@@ -167,3 +170,63 @@ class TestFullSyncHandler:
         content = obj["Body"].read().decode("utf-8")
         assert "# filename: NHDTB-096" in content
         assert "FANZA: 1nhdtb00096" in content
+
+
+def _make_stream_event(filename: str, attributes: dict) -> dict:
+    """DynamoDB Stream MODIFY イベントを生成するヘルパー。"""
+    new_image = {"filename": {"S": filename}}
+    for k, v in attributes.items():
+        new_image[k] = {"S": v}
+    return {
+        "Records": [
+            {
+                "eventName": "MODIFY",
+                "dynamodb": {"NewImage": new_image},
+            }
+        ]
+    }
+
+
+class TestIncrementalHandler:
+    def test_writes_markdown_for_modified_record(self, setup_aws):
+        event = _make_stream_event("NHDTB-096", {"fanza_code": "1nhdtb00096"})
+        setup_aws["incremental_handler"](event, None)
+
+        obj = setup_aws["s3"].get_object(Bucket="test-bucket", Key="markdown/NHDTB-096.md")
+        content = obj["Body"].read().decode("utf-8")
+        assert "# filename: NHDTB-096" in content
+        assert "FANZA: 1nhdtb00096" in content
+
+    def test_skips_non_modify_events(self, setup_aws):
+        event = {
+            "Records": [
+                {
+                    "eventName": "INSERT",
+                    "dynamodb": {"NewImage": {"filename": {"S": "TEST-001"}}},
+                }
+            ]
+        }
+        setup_aws["incremental_handler"](event, None)
+
+        resp = setup_aws["s3"].list_objects_v2(Bucket="test-bucket", Prefix="markdown/")
+        assert resp.get("KeyCount", 0) == 0
+
+    def test_processes_multiple_records(self, setup_aws):
+        event = {
+            "Records": [
+                {
+                    "eventName": "MODIFY",
+                    "dynamodb": {"NewImage": {"filename": {"S": "FILE-001"}}},
+                },
+                {
+                    "eventName": "MODIFY",
+                    "dynamodb": {"NewImage": {"filename": {"S": "FILE-002"}}},
+                },
+            ]
+        }
+        setup_aws["incremental_handler"](event, None)
+
+        resp = setup_aws["s3"].list_objects_v2(Bucket="test-bucket", Prefix="markdown/")
+        keys = [obj["Key"] for obj in resp.get("Contents", [])]
+        assert "markdown/FILE-001.md" in keys
+        assert "markdown/FILE-002.md" in keys
