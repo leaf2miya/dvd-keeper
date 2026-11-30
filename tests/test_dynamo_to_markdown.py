@@ -14,6 +14,7 @@ def aws_env(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-1")
     monkeypatch.setenv("DYNAMODB_TABLE_NAME", "dvd-keeper-test")
     monkeypatch.setenv("MARKDOWN_OUTPUT_PATH", "s3://test-bucket/markdown")
+    monkeypatch.setenv("SNS_TOPIC_ARN", "arn:aws:sns:ap-northeast-1:123456789012:test-topic")
 
 
 @pytest.fixture
@@ -24,6 +25,9 @@ def setup_aws(aws_env):
             Bucket="test-bucket",
             CreateBucketConfiguration={"LocationConstraint": "ap-northeast-1"},
         )
+
+        sns = boto3.client("sns", region_name="ap-northeast-1")
+        sns.create_topic(Name="test-topic")
 
         dynamodb = boto3.resource("dynamodb", region_name="ap-northeast-1")
         dynamodb.create_table(

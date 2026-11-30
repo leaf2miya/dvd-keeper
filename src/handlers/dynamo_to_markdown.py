@@ -9,6 +9,7 @@ import boto3
 logger = logging.getLogger(__name__)
 
 s3_client = boto3.client("s3")
+sns_client = boto3.client("sns")
 dynamodb = boto3.resource("dynamodb")
 
 COLUMN_DESCRIPTIONS: dict[str, str] = {
@@ -142,6 +143,13 @@ def full_sync_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     """
     table_name = os.environ["DYNAMODB_TABLE_NAME"]
     markdown_s3_path = os.environ["MARKDOWN_OUTPUT_PATH"]
+    sns_topic_arn = os.environ["SNS_TOPIC_ARN"]
+
+    sns_client.publish(
+        TopicArn=sns_topic_arn,
+        Subject="DynamoDB to Markdown full sync started",
+        Message=f"table={table_name}, output={markdown_s3_path}",
+    )
 
     bucket, prefix = _parse_s3_path(markdown_s3_path)
     table = dynamodb.Table(table_name)
