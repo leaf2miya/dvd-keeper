@@ -185,6 +185,14 @@ Resources:
               Resource: !Sub
                 - "arn:aws:s3:::${Bucket}/*"
                 - Bucket: !Select [2, !Split ["/", !Ref MarkdownFailedStorePath]]
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetRecords
+                - dynamodb:GetShardIterator
+                - dynamodb:DescribeStream
+                - dynamodb:ListStreams
+              Resource: !Ref DynamoDBStreamArn
 
   EventBridgeSchedulerRole:
     Type: AWS::IAM::Role
@@ -226,6 +234,40 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: scheduler.amazonaws.com
       SourceArn: !GetAtt DynamoToMarkdownFullSyncSchedule.Arn
+
+  DynamoToMarkdownIncrementalEventSourceMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      FunctionName: !GetAtt DynamoToMarkdownIncrementalFunction.Arn
+      EventSourceArn: !Ref DynamoDBStreamArn
+      StartingPosition: LATEST
+      BatchSize: 10
+      MaximumBatchingWindowInSeconds: 60
+      MaximumRetryAttempts: 2
+      MaximumRecordAgeInSeconds: 86400
+      ParallelizationFactor: 1
+      BisectBatchOnFunctionError: true
+      FilterCriteria:
+        Filters:
+          - Pattern: '{"eventName": ["MODIFY"]}'
+
+  DynamoToMarkdownIncrementalErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: dvdKeeper-DynamoToMarkdownIncrementalFunction-Errors
+      MetricName: Errors
+      Namespace: AWS/Lambda
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DynamoToMarkdownIncrementalFunction
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref SnsFailureTopicArn
 
   DynamoUpdateErrorAlarm:
     Type: AWS::CloudWatch::Alarm
