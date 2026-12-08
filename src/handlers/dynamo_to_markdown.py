@@ -230,6 +230,9 @@ def incremental_handler(event: dict[str, Any], context: Any) -> None:
     markdown_bucket, markdown_prefix = _parse_s3_path(markdown_s3_path)
     failed_bucket, failed_prefix = _parse_s3_path(failed_store_path)
 
+    print(f"[DEBUG] incremental_handler invoked: {event}")
+    logger.info("incremental_handler invoked: %s", event)
+
     errors: list[str] = []
     for record in event.get("Records", []):
         if record.get("eventName") != "MODIFY":
