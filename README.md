@@ -28,6 +28,10 @@ S3 Upload → S3イベント通知 → Lambda(S3→DynamoDB) → DynamoDB
 EventBridge Scheduler(毎週日曜AM3:00 JST) → Lambda(全量Markdown出力) → S3(Markdown)
                                                      ↓ (開始時)         ↓ (失敗時)
                                                   SNS通知         Lambda Destinations → SNS通知
+
+DynamoDB Stream(MODIFY) → Lambda(差分Markdown出力) → S3(Markdown上書き)
+                                   ↓ (失敗時)
+                             S3(失敗レコード保存) + CloudWatch Alarm → SNS通知
 ```
 
 1. S3の指定パス配下にファイルをアップロード
@@ -40,6 +44,9 @@ EventBridge Scheduler(毎週日曜AM3:00 JST) → Lambda(全量Markdown出力) �
 8. EventBridge Scheduler(毎週日曜AM3:00 JST)がLambda(全量Markdown出力)を起動、Lambda開始時にSNSへ起動通知を送信
 9. DynamoDBを全件スキャンしてMarkdownをS3に出力（AI RAG検索用）
 10. Lambda失敗時、Lambda DestinationsによりSNSへ通知
+11. DynamoDB Stream(MODIFYイベント)がLambda(差分Markdown出力)を起動（60秒バッファリング）
+12. 更新されたレコードのMarkdownのみS3に上書き出力
+13. 失敗時はS3に失敗レコード保存、CloudWatch AlarmでSNS通知
 
 ### アーキテクチャ
 - ストレージ
