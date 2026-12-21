@@ -12,6 +12,7 @@ DVDの記録管理を行うサービスを担います
 - **メタデータ同期**: S3へのファイルアップロードを契機にDynamoDBへメタデータを自動登録します
 - **メタデータ更新**: DynamoDB INSERTをトリガに追加情報を自動取得し反映します
 - **Markdown出力**: DynamoDBのデータをMarkdown形式でS3に出力します（AI RAG検索用途）
+- **RAG検索**: Bedrock Knowledge BaseによりS3上のMarkdownを週次インデックス化し、RAG検索を提供します
 - **UI**: WEBUIから、キーワードおよびFuzzy検索を行います(予定)
 
 ### ワークフロー
@@ -32,6 +33,8 @@ EventBridge Scheduler(毎週日曜AM3:00 JST) → Lambda(全量Markdown出力) �
 DynamoDB Stream(MODIFY) → Lambda(差分Markdown出力) → S3(Markdown上書き)
                                    ↓ (失敗時)
                              S3(失敗レコード保存) + CloudWatch Alarm → SNS通知
+
+Bedrock Knowledge Base (週次・毎週日曜) → S3(Markdown) をインデックス化 → RAG検索可能
 ```
 
 1. S3の指定パス配下にファイルをアップロード
@@ -61,8 +64,8 @@ DynamoDB Stream(MODIFY) → Lambda(差分Markdown出力) → S3(Markdown上書�
   AWS SAM
 - Web(予定)
   CloudFront + API Gateway + Cognito
-- AI(予定)
-  RAG
+- AI
+  Bedrock Knowledge Base (MANAGED型、S3データソース、週次同期)
 
 ### 技術スタック
 
@@ -142,6 +145,10 @@ aws s3api put-bucket-notification-configuration \
 
 1. DynamoDB テーブルの Streaming を有効化（StreamViewType: NEW_IMAGE）
 2. 取得した Stream ARN を SSMパラメータ `/dvd-keeper/dynamo/stream-arn` に登録
+
+### Knowledge Base 初回同期
+
+`sam deploy` 後、Knowledge Base は自動的に作成されますが、初回のデータ同期は手動で実行する必要があります。以降は毎週日曜日に自動同期します。
 
 ## テスト
 
