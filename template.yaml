@@ -287,6 +287,76 @@ Resources:
       AlarmActions:
         - !Ref SnsFailureTopicArn
 
+  BedrockKnowledgeBaseRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: bedrock.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/*"
+      Policies:
+        - PolicyName: S3AccessForKnowledgeBase
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub
+                  - "arn:aws:s3:::${Bucket}"
+                  - Bucket: !Select [2, !Split ["/", !Ref MarkdownOutputPath]]
+                Condition:
+                  StringEquals:
+                    aws:ResourceAccount: !Ref AWS::AccountId
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub
+                  - "arn:aws:s3:::${Bucket}/*"
+                  - Bucket: !Select [2, !Split ["/", !Ref MarkdownOutputPath]]
+                Condition:
+                  StringEquals:
+                    aws:ResourceAccount: !Ref AWS::AccountId
+
+  DvdKeeperKnowledgeBase:
+    Type: AWS::Bedrock::KnowledgeBase
+    Properties:
+      Name: dvdKeeper-knowledge-base
+      Description: DVD Keeper RAG knowledge base backed by Markdown output on S3
+      RoleArn: !GetAtt BedrockKnowledgeBaseRole.Arn
+      KnowledgeBaseConfiguration:
+        Type: MANAGED
+        ManagedKnowledgeBaseConfiguration:
+          EmbeddingModelType: MANAGED
+
+  DvdKeeperKnowledgeBaseDataSource:
+    Type: AWS::Bedrock::DataSource
+    Properties:
+      KnowledgeBaseId: !Ref DvdKeeperKnowledgeBase
+      Name: dvdKeeper-s3-datasource
+      Description: S3 Markdown output as knowledge base data source
+      DataDeletionPolicy: DELETE
+      DataSourceConfiguration:
+        Type: MANAGED_KNOWLEDGE_BASE_CONNECTOR
+        ManagedKnowledgeBaseConnectorConfiguration:
+          ConnectorParameters:
+            type: S3V2
+            connectionConfiguration:
+              bucketName: !Select [2, !Split ["/", !Ref MarkdownOutputPath]]
+              bucketOwnerAccountId: !Ref AWS::AccountId
+            filterConfiguration:
+              inclusionPrefixes:
+                - !Join ["", [!Select [3, !Split ["/", !Ref MarkdownOutputPath]], "/"]]
+          SyncSchedule:
+            Weekly:
+              DayOfWeek: SUNDAY
+
 Outputs:
   S3ToDynamoFunctionArn:
     Description: Lambda Function ARN
@@ -312,3 +382,12 @@ Outputs:
   DynamoToMarkdownIncrementalFunctionName:
     Description: DynamoDB to Markdown Incremental Lambda Function Name
     Value: !Ref DynamoToMarkdownIncrementalFunction
+  KnowledgeBaseId:
+    Description: Bedrock Knowledge Base ID
+    Value: !Ref DvdKeeperKnowledgeBase
+  KnowledgeBaseArn:
+    Description: Bedrock Knowledge Base ARN
+    Value: !GetAtt DvdKeeperKnowledgeBase.KnowledgeBaseArn
+  KnowledgeBaseDataSourceId:
+    Description: Bedrock Knowledge Base Data Source ID
+    Value: !GetAtt DvdKeeperKnowledgeBaseDataSource.DataSourceId
