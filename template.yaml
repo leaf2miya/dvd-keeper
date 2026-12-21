@@ -347,6 +347,7 @@ Resources:
         ManagedKnowledgeBaseConnectorConfiguration:
           ConnectorParameters:
             type: S3
+            version: "1"
             connectionConfiguration:
               bucketName: !Select [2, !Split ["/", !Ref MarkdownOutputPath]]
               bucketOwnerAccountId: !Ref AWS::AccountId
