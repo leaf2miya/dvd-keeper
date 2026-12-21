@@ -353,7 +353,10 @@ Resources:
               bucketOwnerAccountId: !Ref AWS::AccountId
             filterConfiguration:
               inclusionPrefixes:
-                - !Join ["", [!Select [3, !Split ["/", !Ref MarkdownOutputPath]], "/"]]
+                - !Sub
+                  - "${Part3}/${Part4}/"
+                  - Part3: !Select [3, !Split ["/", !Ref MarkdownOutputPath]]
+                    Part4: !Select [4, !Split ["/", !Ref MarkdownOutputPath]]
           SyncSchedule:
             Weekly:
               DayOfWeek: SUNDAY
