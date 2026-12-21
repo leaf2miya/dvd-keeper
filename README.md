@@ -148,18 +148,7 @@ aws s3api put-bucket-notification-configuration \
 
 ### Knowledge Base 初回同期
 
-`sam deploy` 後、Knowledge Base は自動的に作成されますが、初回のデータ同期は手動で実行してください。
-
-```bash
-aws bedrock-agent start-ingestion-job \
-  --knowledge-base-id <KnowledgeBaseId> \
-  --data-source-id <KnowledgeBaseDataSourceId>
-```
-
-- `<KnowledgeBaseId>`: `sam deploy` の出力 `KnowledgeBaseId` を参照
-- `<KnowledgeBaseDataSourceId>`: `sam deploy` の出力 `KnowledgeBaseDataSourceId` を参照
-
-以降は毎週日曜日に自動同期します。
+`sam deploy` 後、Knowledge Base は自動的に作成されますが、初回のデータ同期は手動で実行する必要があります。以降は毎週日曜日に自動同期します。
 
 ## テスト
 
