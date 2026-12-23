@@ -13,6 +13,7 @@ DVDの記録管理を行うサービスを担います
 - **メタデータ更新**: DynamoDB INSERTをトリガに追加情報を自動取得し反映します
 - **Markdown出力**: DynamoDBのデータをMarkdown形式でS3に出力します（AI RAG検索用途）
 - **RAG検索**: Bedrock Knowledge BaseによりS3上のMarkdownを週次インデックス化し、RAG検索を提供します
+- **ナレッジ検索API**: Bedrock Agentic Retrievalを用いたナレッジベース検索APIをHTTP API経由で提供します
 - **UI**: WEBUIから、キーワードおよびFuzzy検索を行います(予定)
 
 ### ワークフロー
@@ -35,6 +36,8 @@ DynamoDB Stream(MODIFY) → Lambda(差分Markdown出力) → S3(Markdown上書�
                              S3(失敗レコード保存) + CloudWatch Alarm → SNS通知
 
 Bedrock Knowledge Base (週次・毎週日曜) → S3(Markdown) をインデックス化 → RAG検索可能
+
+API Gateway(HTTP API) POST /search → Lambda(KnowledgeSearch) → Bedrock agentic_retrieve_stream → Knowledge Base
 ```
 
 1. S3の指定パス配下にファイルをアップロード
@@ -66,6 +69,10 @@ Bedrock Knowledge Base (週次・毎週日曜) → S3(Markdown) をインデッ�
   CloudFront + API Gateway + Cognito
 - AI
   Bedrock Knowledge Base (MANAGED型、S3データソース、週次同期)
+  Bedrock agentic_retrieve_stream (MANAGED型、RetrievalInstruction付き)
+  BedrockAgentCore Memory (セッション管理、3日間保持)
+- API
+  HTTP API (API Gateway) + Lambda (KnowledgeSearch)
 
 ### 技術スタック
 
@@ -225,6 +232,52 @@ DynamoDB のデータを Markdown 形式で S3 に出力する。AI RAG 検索�
 
 ```bash
 uv run pytest tests/test_dynamo_to_markdown.py
+```
+
+## Knowledge Search Lambda (`src/handlers/knowledge_search.py`)
+
+### 概要
+
+Bedrock Agentic Retrievalを用いてKnowledge Baseを検索し、回答を生成するAPIハンドラ。HTTP API経由で `POST /search` エンドポイントとして公開される。
+
+### エンドポイント
+
+```
+POST https://<api-id>.execute-api.<region>.amazonaws.com/v1/search
+```
+
+### リクエスト
+
+```json
+{
+  "query": "検索クエリ（必須）",
+  "maxAgentIteration": 2,
+  "sessionId": "セッションID（省略可）",
+  "actorId": "アクターID（sessionId指定時は必須）"
+}
+```
+
+### レスポンス
+
+```json
+{
+  "answer": "生成された回答テキスト",
+  "sources": ["参照したドキュメント識別子", "..."]
+}
+```
+
+### 環境変数
+
+| 変数名 | 説明 |
+|---|---|
+| `KNOWLEDGE_BASE_ID` | Bedrock Knowledge Base ID |
+| `RETRIEVAL_INSTRUCTION_ID` | Bedrock Retrieval Instruction ID |
+| `MEMORY_ID` | BedrockAgentCore Memory ID |
+
+### テスト
+
+```bash
+uv run pytest tests/test_knowledge_search.py
 ```
 
 ## コードスクレイパー (`scraper/avwiki/`)
