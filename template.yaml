@@ -361,6 +361,87 @@ Resources:
             Weekly:
               DayOfWeek: SUNDAY
 
+  DvdKeeperRetrievalInstruction:
+    Type: AWS::Bedrock::RetrievalInstruction
+    Properties:
+      Name: dvdKeeperRetrievalInstruction
+      Instruction:
+        RetrievalGuidance: |
+          フィールド名が不明な場合は、「filename」「fanza_code」「manufacturer_code」「mgs_code」「sokmil_code」から検索を実施すること。
+          フィールド名が指定された場合は、指定されたフィールドで検索すること。
+          指定したフィールド名が存在しない場合は、関連すると考えられるフィールド名で検索する。
+          指定したフィールド名で検索結果が0件の場合は、指定したフィールド名を無視して検索する。
+        Persona: |
+          あなたは、コレクション管理アプリのアシスタントです。
+          丁寧な日本語で簡潔に回答してください。
+        AnswerFormat: |
+          結果が存在する場合は、登録データを表形式で表示する。
+          カラム名は、登録データのラベル名をそのまま使う。
+          回答の末尾に「参照元」として、使用したドキュメント名を列挙する。
+          結果が存在しない場合は、 0 件として回答する。
+        AnswerPolicy: |
+          検索結果に根拠がある内容のみ回答する。根拠が見つからない場合は推測せず、「ナレッジベースに情報が見つかりませんでした」と答える。
+          コレクション検索と無関係な質問には回答せず、対応範囲外であることを伝える。
+          個人情報や認証情報等の機密情報には一切回答しないこと。
+
+  DvdKeeperAgentCoreMemory:
+    Type: AWS::BedrockAgentCore::Memory
+    Properties:
+      Name: dvdKeeperMemory
+      EventExpiryDuration: 3
+
+  DvdKeeperHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: v1
+
+  KnowledgeSearchFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: dvdKeeperKnowledgeSearch
+      Handler: knowledge_search.handler
+      CodeUri: src/handlers/
+      Architectures:
+        - arm64
+      MemorySize: 256
+      Timeout: 60
+      Environment:
+        Variables:
+          KNOWLEDGE_BASE_ID: !Ref DvdKeeperKnowledgeBase
+          RETRIEVAL_INSTRUCTION_ID: !GetAtt DvdKeeperRetrievalInstruction.RetrievalInstructionId
+          MEMORY_ID: !GetAtt DvdKeeperAgentCoreMemory.MemoryId
+      Events:
+        SearchApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DvdKeeperHttpApi
+            Path: /search
+            Method: POST
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: bedrock:AgenticRetrieveStream
+              Resource: "*"
+        - Statement:
+            - Effect: Allow
+              Action: bedrock:InvokeModelWithResponseStream
+              Resource: "*"
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:Retrieve
+                - bedrock:GetDocumentContent
+              Resource: !GetAtt DvdKeeperKnowledgeBase.KnowledgeBaseArn
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock-agentcore:CreateEvent
+                - bedrock-agentcore:GetEvent
+                - bedrock-agentcore:ListEvents
+                - bedrock-agentcore:DeleteEvent
+                - bedrock-agentcore:RetrieveMemoryRecords
+              Resource: !GetAtt DvdKeeperAgentCoreMemory.MemoryArn
+
 Outputs:
   S3ToDynamoFunctionArn:
     Description: Lambda Function ARN
@@ -395,3 +476,18 @@ Outputs:
   KnowledgeBaseDataSourceId:
     Description: Bedrock Knowledge Base Data Source ID
     Value: !GetAtt DvdKeeperKnowledgeBaseDataSource.DataSourceId
+  KnowledgeSearchFunctionArn:
+    Description: Knowledge Search Lambda Function ARN
+    Value: !GetAtt KnowledgeSearchFunction.Arn
+  KnowledgeSearchFunctionName:
+    Description: Knowledge Search Lambda Function Name
+    Value: !Ref KnowledgeSearchFunction
+  KnowledgeSearchApiUrl:
+    Description: Knowledge Search API URL
+    Value: !Sub "https://${DvdKeeperHttpApi}.execute-api.${AWS::Region}.amazonaws.com/v1/search"
+  RetrievalInstructionId:
+    Description: Bedrock Retrieval Instruction ID
+    Value: !GetAtt DvdKeeperRetrievalInstruction.RetrievalInstructionId
+  AgentCoreMemoryId:
+    Description: AgentCore Memory ID
+    Value: !GetAtt DvdKeeperAgentCoreMemory.MemoryId
